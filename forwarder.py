@@ -116,6 +116,9 @@ smtp.starttls()
 smtp.login(SMTP_USER, SMTP_PASS)
 
 
+
+
+
 # ======================
 # PROCESS MAILS
 # ======================
@@ -207,8 +210,21 @@ for msg_id in ids:
         pop_conn.dele(msg_id)
         print("[OK] forwarded")
 
+    # ======================
+    # FEHLERDIAGNOSE
+    # ======================
+    except smtplib.SMTPResponseException as e:
+        print(f"[SMTP ERROR] Code: {e.smtp_code}")
+        print(f"[SMTP ERROR] Response: {e.smtp_error!r}")
+
+        try:
+            pop_conn.rset()
+        except:
+            pass
+
     except Exception as e:
-        print(f"[ERROR] {msg_id}: {e}")
+        print(f"[ERROR] {msg_id}: {type(e).__name__}: {e}")
+
         try:
             pop_conn.rset()
         except:
