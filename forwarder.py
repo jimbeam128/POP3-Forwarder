@@ -1,3 +1,4 @@
+
 import os
 import sys
 import poplib
@@ -6,6 +7,8 @@ import time
 
 from email.parser import HeaderParser
 from email.header import decode_header, make_header
+from email.message import EmailMessage
+
 
 # ======================
 # FILTER KONFIG
@@ -19,9 +22,10 @@ FILTER_WORDS = [
     "Porno-Webseiten",
     "bitcoin",
     "urgent",
-    "Verdachts auf schädliche Aktivitäten"
+    "Verdachts auf schädliche Aktivitäten",
     "Alert! Login detected from a different location!"
 ]
+
 
 # ======================
 # Helper
@@ -58,6 +62,72 @@ def inject_reply_to(headers: bytes, reply_to: str) -> bytes:
     return b"\r\n".join(new_lines)
 
 
+def is_spam(headers) -> bool:
+    """
+    Erkennt Nachrichten, die vom Mailserver als Spam markiert wurden.
+    Maßgeblich ist X-Spam: Yes.
+    """
+    spam_header = headers.get("X-Spam", "")
+
+    return spam_header.strip().lower() == "yes"
+
+
+def send_spam_as_attachment(
+    smtp,
+    raw,
+    headers,
+    subject,
+    spam_score
+):
+    """
+    Erstellt eine neue Benachrichtigungs-E-Mail
+    und hängt die unveränderte Originalnachricht als EML an.
+    """
+
+    original_sender = headers.get("From", "Unbekannter Absender")
+
+    notification = EmailMessage()
+
+    notification["From"] = SMTP_FROM
+    notification["To"] = TARGET_EMAIL
+    notification["Subject"] = (
+        f"[POP3-Forwarder] Spam-Nachricht als Anhang: {subject}"
+    )
+
+    notification.set_content(
+        f"""Ursprünglicher Absender
+
+{original_sender}
+
+Betreff
+
+{subject}
+
+Spam-Bewertung
+
+X-Spamd-Bar: {spam_score if spam_score else "Keine Angabe"}
+
+Hinweis
+
+Die E-Mail wurde als Anhang zugestellt.
+"""
+    )
+
+    # Originalnachricht unverändert als EML anhängen
+    notification.add_attachment(
+        raw,
+        maintype="application",
+        subtype="octet-stream",
+        filename="Originalnachricht.eml"
+    )
+
+    smtp.send_message(
+        notification,
+        from_addr=SMTP_FROM,
+        to_addrs=[TARGET_EMAIL]
+    )
+
+
 # ======================
 # POP3 CONFIG
 # ======================
@@ -67,6 +137,7 @@ POP3_PASS = os.environ["POP3_PASS"]
 
 POP3_TIMEOUT = 30
 POP3_RETRIES = 3
+
 
 # ======================
 # SMTP CONFIG
@@ -78,6 +149,7 @@ SMTP_PASS = os.environ["SMTP_PASS"]
 
 SMTP_FROM = os.environ["SMTP_FROM"]
 TARGET_EMAIL = os.environ["TARGET_EMAIL"]
+
 
 # ======================
 # LOGIN POP3
@@ -116,9 +188,6 @@ smtp.starttls()
 smtp.login(SMTP_USER, SMTP_PASS)
 
 
-
-
-
 # ======================
 # PROCESS MAILS
 # ======================
@@ -152,6 +221,35 @@ for msg_id in ids:
             print("[FILTER] Mail gelöscht")
             pop_conn.dele(msg_id)
             continue
+
+        # ======================
+        # SPAM-WEICHE
+        # ======================
+        if is_spam(headers):
+
+            spam_score = headers.get("X-Spamd-Bar", "")
+
+            print("[SPAM] Nachricht wurde als Spam markiert.")
+            print(f"[SPAM] Bewertung: {spam_score}")
+            print("[SPAM] Versand als neue E-Mail mit EML-Anhang.")
+
+            send_spam_as_attachment(
+                smtp,
+                raw,
+                headers,
+                subject,
+                spam_score
+            )
+
+            pop_conn.dele(msg_id)
+
+            print("[OK] Spam-Nachricht als EML-Anhang zugestellt")
+            continue
+
+        # ======================
+        # AB HIER BESTEHENDE
+        # VERARBEITUNG NORMALER MAILS
+        # ======================
 
         # ======================
         # Kleinanzeigen erkennen
