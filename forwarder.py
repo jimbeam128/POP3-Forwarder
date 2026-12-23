@@ -64,12 +64,18 @@ def inject_reply_to(headers: bytes, reply_to: str) -> bytes:
 
 def is_spam(headers) -> bool:
     """
-    Erkennt Nachrichten, die vom Mailserver als Spam markiert wurden.
-    Maßgeblich ist X-Spam: Yes.
+    Erkennt Spam anhand der ALL-INKL-Spamheader.
     """
     spam_header = headers.get("X-Spam", "")
+    spam_bar = headers.get("X-Spamd-Bar", "").strip()
 
-    return spam_header.strip().lower() == "yes"
+    if spam_header.strip().lower() == "yes":
+        return True
+
+    if spam_bar.startswith("+"):
+        return True
+
+    return False
 
 
 def send_spam_as_attachment(
